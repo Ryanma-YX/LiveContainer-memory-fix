@@ -1,0 +1,180 @@
+name: Build LC + SideStore (memory fix, manual only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      xcode_version:
+        description: Xcode version on the GitHub-hosted macOS runner
+        required: true
+        default: latest-stable
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: memory-fix-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sidestore:
+    name: Test patched SideSign and build SideStore
+    runs-on: macos-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Ryanma-YX/SideStore-memory-fix
+          ref: 542087d830874c0d64b47b91b97e69d0555684b1
+          submodules: recursive
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: ${{ inputs.xcode_version }}
+      - name: Show toolchain and verify patch
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          swift --version
+          test "$(git -C Dependencies/SideSign rev-parse HEAD)" = "8badac4418a577fe13defb4f6a6a1f756922e4ee"
+          grep -q INCREASED_MEMORY_LIMIT Dependencies/SideSign/Sources/Models/Feature.swift
+          grep -q sendServicesBodyRequest Dependencies/SideSign/Sources/DeveloperPortal/AppIDs.swift
+          mkdir -p build/logs
+      - name: Install build tools
+        run: brew install ldid xcbeautify
+      - name: Test capability request with mocked Apple responses
+        working-directory: Dependencies/SideSign
+        run: |
+          set -euo pipefail
+          swift test --filter CapabilityTests 2>&1 | tee ../../build/logs/capability-tests.log
+      - name: Build and package SideStore without Apple credentials
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/workflow.py build
+          python3 - <<'PY'
+          import pathlib, zipfile
+          with zipfile.ZipFile('SideStore.ipa') as z:
+              binary = z.read('Payload/SideStore.app/SideStore')
+              assert b'INCREASED_MEMORY_LIMIT' in binary, 'Patched capability identifier missing from binary'
+              assert b'enableCapabilities' in binary, 'Patched request implementation missing from binary'
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SideStore-memory-fix
+          path: SideStore.ipa
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sidestore-build-logs
+          path: build/logs/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  livecontainer:
+    name: Build and verify the combined IPA
+    needs: sidestore
+    runs-on: macos-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      archive_path: archive
+      scheme: LiveContainer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: ${{ inputs.xcode_version }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: SideStore-memory-fix
+          path: patched-sidestore
+      - name: Install packaging tools
+        run: brew install ldid xcbeautify
+      - name: Build LiveContainer
+        run: |
+          set -euo pipefail
+          mkdir -p build/logs
+          xcodebuild archive -project LiveContainer.xcodeproj -scheme LiveContainer \
+            -archivePath "$archive_path" -destination 'generic/platform=iOS' \
+            -sdk iphoneos -arch arm64 -configuration Release \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            2>&1 | tee build/logs/livecontainer.log | xcbeautify --renderer github-actions
+      - name: Preserve entitlement requests for the local sideloader
+        run: |
+          set -euo pipefail
+          app="$archive_path.xcarchive/Products/Applications/LiveContainer.app"
+          ldid -Sentitlements.xml "$app/LiveContainer"
+          for item in LiveProcess LaunchAppExtension ShareExtension; do
+            extension="$app/PlugIns/$item.appex/$item"
+            if [ -f "$extension" ]; then
+              ldid -S"$item/$item.entitlements" "$extension"
+            fi
+          done
+      - name: Package the exact patched SideStore from this run
+        run: |
+          set -euo pipefail
+          export SIDESTORE_IPA="$GITHUB_WORKSPACE/patched-sidestore/SideStore.ipa"
+          bash .github/build_github.sh
+      - name: Verify combined package and write build provenance
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, plistlib, zipfile
+          source = pathlib.Path('LiveContainer+SideStore.ipa')
+          with zipfile.ZipFile(source) as z:
+              prefix = 'Payload/LiveContainer.app/'
+              info = plistlib.loads(z.read(prefix + 'Info.plist'))
+              assert info['CFBundleIdentifier'] == 'com.kdt.livecontainer'
+              binary = z.read(prefix + 'Frameworks/SideStoreApp.framework/SideStore')
+              assert b'INCREASED_MEMORY_LIMIT' in binary
+              assert b'enableCapabilities' in binary
+              assert prefix + 'PlugIns/LiveWidgetExtension.appex/Info.plist' in z.namelist()
+          output = pathlib.Path('artifacts') / source.name
+          output.write_bytes(source.read_bytes())
+          manifest = {
+              'livecontainer_commit': os.environ['GITHUB_SHA'],
+              'sidestore_commit': '542087d830874c0d64b47b91b97e69d0555684b1',
+              'sidesign_commit': '8badac4418a577fe13defb4f6a6a1f756922e4ee',
+              'memory_fix_pr': 'https://github.com/SideStore/SideSign/pull/4',
+              'sha256': hashlib.sha256(output.read_bytes()).hexdigest(),
+              'run_url': f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}",
+              'signing': 'Ad-hoc entitlement requests only; re-sign locally with your Apple account.',
+              'device_validation': 'Not performed by CI. Verify memory entitlement after install and refresh.'
+          }
+          pathlib.Path('artifacts/build-provenance.json').write_text(json.dumps(manifest, indent=2) + '\n')
+          pathlib.Path('artifacts/SHA256SUMS').write_text(manifest['sha256'] + '  ' + source.name + '\n')
+          PY
+          cat >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          Built **LiveContainer + patched SideStore** from pinned source commits.
+
+          Download the `LiveContainer-SideStore-memory-fix` artifact. Re-sign locally and install over the existing LC using the same Apple account and bundle ID. Do not delete LC first.
+
+          Then re-import Andarium's original IPA as an independent app. Check its Increased Memory Limit warning, launch the VM, and repeat the check after a refresh. No Apple credentials or signing certificates were used in CI.
+
+          This workflow is manual only. All upstream workflows are archived, and Actions are disabled in the two dependency forks.
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LiveContainer-SideStore-memory-fix
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: livecontainer-build-logs
+          path: build/logs/
+          if-no-files-found: ignore
+          retention-days: 14
