@@ -6,7 +6,7 @@ on:
       xcode_version:
         description: Xcode version on the GitHub-hosted macOS runner
         required: true
-        default: latest-stable
+        default: '27.2'
         type: string
 
 permissions:
@@ -19,7 +19,7 @@ concurrency:
 jobs:
   sidestore:
     name: Test patched SideSign and build SideStore
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 90
     defaults:
       run:
@@ -79,7 +79,7 @@ jobs:
   livecontainer:
     name: Build and verify the combined IPA
     needs: sidestore
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 60
     defaults:
       run:

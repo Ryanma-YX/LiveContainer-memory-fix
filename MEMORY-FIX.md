@@ -6,7 +6,7 @@ This personal fork builds LiveContainer with the LC-adapted SideStore nightly so
 
 Open Actions → Build LC + SideStore (memory fix, manual only) → Run workflow. There are no push, pull-request, scheduled, release, or workflow-run triggers. All original workflows are preserved outside the workflow directory in .github/upstream-workflows-disabled. Actions are disabled in both dependency forks.
 
-The workflow uses GitHub-hosted macOS and its latest stable Xcode by default; an installed Xcode version can be selected manually. It requires no Apple account, certificate, provisioning profile or repository secret. Source versions are pinned:
+The workflow uses the official GitHub-hosted xcode-27 macOS runner and Xcode 27.2 by default; an installed Xcode version can be selected manually. It requires no Apple account, certificate, provisioning profile or repository secret. Source versions are pinned:
 
 - LiveContainer base: 5e25b29094b47cce3112de078d5cf63ac363bb8d
 - LC-adapted SideStore base: 6c257acf15ef95a47759aaf4ff73819d5305d03a
