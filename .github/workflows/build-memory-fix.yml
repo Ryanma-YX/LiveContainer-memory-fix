@@ -8,9 +8,15 @@ on:
         required: true
         default: '27.2'
         type: string
+      sidestore_run_id:
+        description: Optional successful SideStore artifact run ID; blank builds SideStore anew
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: memory-fix-${{ github.ref }}
@@ -19,6 +25,7 @@ concurrency:
 jobs:
   sidestore:
     name: Test patched SideSign and build SideStore
+    if: inputs.sidestore_run_id == ''
     runs-on: xcode-27
     timeout-minutes: 90
     defaults:
@@ -79,6 +86,7 @@ jobs:
   livecontainer:
     name: Build and verify the combined IPA
     needs: sidestore
+    if: ${{ !cancelled() && (needs.sidestore.result == 'success' || inputs.sidestore_run_id != '') }}
     runs-on: xcode-27
     timeout-minutes: 60
     defaults:
@@ -96,9 +104,45 @@ jobs:
         with:
           xcode-version: ${{ inputs.xcode_version }}
       - uses: actions/download-artifact@v4
+        if: inputs.sidestore_run_id == ''
         with:
           name: SideStore-memory-fix
           path: patched-sidestore
+      - name: Verify reused SideStore source revisions
+        if: inputs.sidestore_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ inputs.sidestore_run_id }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, json, os, urllib.request
+          run_id = os.environ['SOURCE_RUN_ID']
+          assert run_id.isdigit(), 'Source run ID must be numeric'
+          repo = os.environ['GITHUB_REPOSITORY']
+          def api(path):
+              request = urllib.request.Request('https://api.github.com/' + path, headers={
+                  'Authorization': 'Bearer ' + os.environ['GH_TOKEN'],
+                  'Accept': 'application/vnd.github+json'
+              })
+              return json.load(urllib.request.urlopen(request, timeout=30))
+          run = api(f'repos/{repo}/actions/runs/{run_id}')
+          assert run['status'] == 'completed', 'Source run is not completed'
+          jobs = api(f'repos/{repo}/actions/runs/{run_id}/jobs')['jobs']
+          assert any(j['name'] == 'Test patched SideSign and build SideStore' and j['conclusion'] == 'success' for j in jobs), 'Source SideStore job did not pass'
+          file = api(f"repos/{repo}/contents/.github/workflows/build-memory-fix.yml?ref={run['head_sha']}")
+          workflow = base64.b64decode(file['content']).decode()
+          assert 'ref: 355d1bc3095cc1a7a4adc72c2f3640f53fabfe54' in workflow, 'SideStore revision does not match'
+          assert '5a3c7c55ea14be7d9597e43d30212ffdc699065c' in workflow, 'SideSign revision does not match'
+          print('Verified successful SideStore build at', run['head_sha'])
+          PY
+      - uses: actions/download-artifact@v4
+        if: inputs.sidestore_run_id != ''
+        with:
+          name: SideStore-memory-fix
+          path: patched-sidestore
+          run-id: ${{ inputs.sidestore_run_id }}
+          github-token: ${{ github.token }}
       - name: Install packaging tools
         run: brew install ldid xcbeautify
       - name: Build LiveContainer
@@ -107,7 +151,7 @@ jobs:
           mkdir -p build/logs
           xcodebuild archive -project LiveContainer.xcodeproj -scheme LiveContainer \
             -archivePath "$archive_path" -destination 'generic/platform=iOS' \
-            -sdk iphoneos -arch arm64 -configuration Release \
+            -sdk iphoneos -configuration Release ARCHS=arm64 \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             2>&1 | tee build/logs/livecontainer.log | xcbeautify --renderer github-actions
       - name: Preserve entitlement requests for the local sideloader
@@ -127,6 +171,8 @@ jobs:
           export SIDESTORE_IPA="$GITHUB_WORKSPACE/patched-sidestore/SideStore.ipa"
           bash .github/build_github.sh
       - name: Verify combined package and write build provenance
+        env:
+          SIDESTORE_SOURCE_RUN: ${{ inputs.sidestore_run_id || github.run_id }}
         run: |
           set -euo pipefail
           mkdir -p artifacts
@@ -147,6 +193,7 @@ jobs:
               'livecontainer_commit': os.environ['GITHUB_SHA'],
               'sidestore_commit': '355d1bc3095cc1a7a4adc72c2f3640f53fabfe54',
               'sidesign_commit': '5a3c7c55ea14be7d9597e43d30212ffdc699065c',
+              'sidestore_source_run': os.environ['SIDESTORE_SOURCE_RUN'],
               'memory_fix_pr': 'https://github.com/SideStore/SideSign/pull/4',
               'sha256': hashlib.sha256(output.read_bytes()).hexdigest(),
               'run_url': f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}",
