@@ -157,14 +157,14 @@ jobs:
       - name: Preserve entitlement requests for the local sideloader
         run: |
           set -euo pipefail
-          app="$archive_path.xcarchive/Products/Applications/LiveContainer.app"
-          ldid -Sentitlements.xml "$app/LiveContainer"
-          for item in LiveProcess LaunchAppExtension ShareExtension; do
-            extension="$app/PlugIns/$item.appex/$item"
-            if [ -f "$extension" ]; then
-              ldid -S"$item/$item.entitlements" "$extension"
-            fi
-          done
+          xcodebuild -showBuildSettings -json -project LiveContainer.xcodeproj \
+            -scheme LiveContainer -configuration Release -sdk iphoneos \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            > build/logs/release-build-settings.json
+          python3 .github/ipa_signing.py sign \
+            --app "$archive_path.xcarchive/Products/Applications/LiveContainer.app" \
+            --settings build/logs/release-build-settings.json \
+            --output build/logs/expanded-entitlements
       - name: Package the exact patched SideStore from this run
         run: |
           set -euo pipefail
@@ -176,6 +176,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts
+          python3 .github/ipa_signing.py verify 'LiveContainer+SideStore.ipa' \
+            --report artifacts/entitlement-report.json
           python3 - <<'PY'
           import hashlib, json, os, pathlib, plistlib, zipfile
           source = pathlib.Path('LiveContainer+SideStore.ipa')
