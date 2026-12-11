@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Ryanma-YX/SideStore-memory-fix
-          ref: 542087d830874c0d64b47b91b97e69d0555684b1
+          ref: 355d1bc3095cc1a7a4adc72c2f3640f53fabfe54
           submodules: recursive
           fetch-depth: 1
           persist-credentials: false
@@ -40,7 +40,7 @@ jobs:
           set -euo pipefail
           xcodebuild -version
           swift --version
-          test "$(git -C Dependencies/SideSign rev-parse HEAD)" = "8badac4418a577fe13defb4f6a6a1f756922e4ee"
+          test "$(git -C Dependencies/SideSign rev-parse HEAD)" = "5a3c7c55ea14be7d9597e43d30212ffdc699065c"
           grep -q INCREASED_MEMORY_LIMIT Dependencies/SideSign/Sources/Models/Feature.swift
           grep -q sendServicesBodyRequest Dependencies/SideSign/Sources/DeveloperPortal/AppIDs.swift
           mkdir -p build/logs
@@ -145,8 +145,8 @@ jobs:
           output.write_bytes(source.read_bytes())
           manifest = {
               'livecontainer_commit': os.environ['GITHUB_SHA'],
-              'sidestore_commit': '542087d830874c0d64b47b91b97e69d0555684b1',
-              'sidesign_commit': '8badac4418a577fe13defb4f6a6a1f756922e4ee',
+              'sidestore_commit': '355d1bc3095cc1a7a4adc72c2f3640f53fabfe54',
+              'sidesign_commit': '5a3c7c55ea14be7d9597e43d30212ffdc699065c',
               'memory_fix_pr': 'https://github.com/SideStore/SideSign/pull/4',
               'sha256': hashlib.sha256(output.read_bytes()).hexdigest(),
               'run_url': f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}",

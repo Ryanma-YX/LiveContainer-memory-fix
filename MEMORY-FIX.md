@@ -10,8 +10,8 @@ The workflow uses the official GitHub-hosted xcode-27 macOS runner and Xcode 27.
 
 - LiveContainer base: 5e25b29094b47cce3112de078d5cf63ac363bb8d
 - LC-adapted SideStore base: 6c257acf15ef95a47759aaf4ff73819d5305d03a
-- Patched SideStore: 542087d830874c0d64b47b91b97e69d0555684b1
-- Patched SideSign: 8badac4418a577fe13defb4f6a6a1f756922e4ee
+- Patched SideStore: 355d1bc3095cc1a7a4adc72c2f3640f53fabfe54
+- Patched SideSign: 5a3c7c55ea14be7d9597e43d30212ffdc699065c
 - Upstream patch: https://github.com/SideStore/SideSign/pull/4 (head 9d89dac1d391c934e5c69be1fadbb090d9a7f944)
 
 The SideSign fork merges the patch onto current upstream main; existing authentication/2FA fixes are retained. The SideStore fork retains the latest LiveContainerSupport source, dependency pins and authentication defaults.
